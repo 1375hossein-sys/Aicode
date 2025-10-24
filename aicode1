@@ -1,0 +1,1266 @@
+# forex_ultimate_pro.py
+import tkinter as tk
+from tkinter import ttk, messagebox, scrolledtext, filedialog
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import webbrowser
+import os
+import sys
+from datetime import datetime, timedelta
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import mplfinance as mpf
+import requests
+import json
+from threading import Thread
+import time
+import warnings
+warnings.filterwarnings('ignore')
+
+# سعی در ایمپورت کتابخانه‌های مالی
+try:
+    import yfinance as yf
+    YFINANCE_AVAILABLE = True
+except ImportError:
+    YFINANCE_AVAILABLE = False
+    print("⚠️ yfinance not available - install with: pip install yfinance")
+
+try:
+    from forex_python.converter import CurrencyRates
+    FOREX_PYTHON_AVAILABLE = True
+except ImportError:
+    FOREX_PYTHON_AVAILABLE = False
+    print("⚠️ forex-python not available - install with: pip install forex-python")
+
+def resource_path(relative_path):
+    """Get absolute path to resource"""
+    try:
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath(".")
+    return os.path.join(base_path, relative_path)
+
+class RealTimeDataManager:
+    """مدیریت داده‌های زنده از APIهای مختلف"""
+    
+    def __init__(self):
+        self.symbol_mapping = {
+            # فارکس
+            "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "USDJPY": "USDJPY=X", 
+            "USDCHF": "USDCHF=X", "AUDUSD": "AUDUSD=X", "USDCAD": "USDCAD=X",
+            # کالاها
+            "XAUUSD": "GC=F", "XAGUSD": "SI=F", "OIL": "CL=F", "GAS": "NG=F",
+            # شاخص‌ها
+            "SPX500": "^GSPC", "NAS100": "^IXIC", "DJI30": "^DJI", "DAX40": "^GDAXI",
+            # ارزهای دیجیتال
+            "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD", "ADAUSD": "ADA-USD", "DOTUSD": "DOT-USD"
+        }
+        
+    def get_yahoo_data(self, symbol, period="1mo", interval="1d"):
+        """دریافت داده از Yahoo Finance"""
+        if not YFINANCE_AVAILABLE:
+            return None
+            
+        try:
+            yf_symbol = self.symbol_mapping.get(symbol, symbol)
+            ticker = yf.Ticker(yf_symbol)
+            data = ticker.history(period=period, interval=interval)
+            if data.empty:
+                return None
+            return data
+        except Exception as e:
+            print(f"خطا در دریافت داده از Yahoo: {e}")
+            return None
+    
+    def get_forex_data(self, symbol):
+        """دریافت داده فارکس"""
+        if not FOREX_PYTHON_AVAILABLE:
+            return None
+            
+        try:
+            c = CurrencyRates()
+            base_currency = symbol[:3]
+            target_currency = symbol[3:]
+            
+            if base_currency == "XAU":
+                # طلا - استفاده از داده‌های جایگزین
+                return None
+            elif base_currency == "XAG":
+                # نقره - استفاده از داده‌های جایگزین
+                return None
+            else:
+                rate = c.get_rate(base_currency, target_currency)
+                return rate
+        except Exception as e:
+            print(f"خطا در دریافت داده فارکس: {e}")
+            return None
+    
+    def get_crypto_data(self, symbol):
+        """دریافت داده ارزهای دیجیتال"""
+        try:
+            crypto_symbol = symbol.replace("USD", "-USD")
+            url = f"https://api.coingecko.com/api/v3/coins/{crypto_symbol.lower()}/market_chart"
+            params = {
+                'vs_currency': 'usd',
+                'days': '30',
+                'interval': 'daily'
+            }
+            response = requests.get(url, params=params, timeout=10)
+            if response.status_code == 200:
+                data = response.json()
+                return data
+        except Exception as e:
+            print(f"خطا در دریافت داده کریپتو: {e}")
+        return None
+
+class UltimateForexDashboardPro:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("🎯 Ultimate Forex & Stocks Dashboard PRO - 4K Professional")
+        self.root.geometry("1600x1000")
+        self.root.state('zoomed')  # Maximize window
+        
+        # مدیر داده‌های زنده
+        self.data_manager = RealTimeDataManager()
+        
+        # متغیرهای حالت
+        self.dark_mode = True
+        self.current_symbol = "EURUSD"
+        self.current_timeframe = "D1"
+        self.sample_data = {}
+        self.real_time_mode = False
+        self.auto_refresh = False
+        self.refresh_interval = 5000  # 5 ثانیه
+        
+        # داده‌های زنده
+        self.live_prices = {}
+        self.price_history = {}
+        
+        # رنگ‌بندی حرفه‌ای
+        self.setup_professional_colors()
+        self.create_ui()
+        self.load_data()
+        
+        # شروع به روزرسانی خودکار
+        self.start_auto_refresh()
+
+    def setup_professional_colors(self):
+        """تنظیم رنگ‌بندی حرفه‌ای"""
+        self.colors = {
+            'dark': {
+                'bg': '#0f0f23',
+                'card_bg': '#1a1a2e',
+                'accent': '#00d4aa',
+                'accent2': '#ff6b6b',
+                'accent3': '#4ecdc4',
+                'text_primary': '#ffffff',
+                'text_secondary': '#b0b0b0',
+                'success': '#00d4aa',
+                'danger': '#ff6b6b',
+                'warning': '#ffd93d',
+                'chart_grid': '#2d2d4d'
+            },
+            'light': {
+                'bg': '#f8f9fa',
+                'card_bg': '#ffffff',
+                'accent': '#007bff',
+                'accent2': '#e83e8c',
+                'accent3': '#20c997',
+                'text_primary': '#212529',
+                'text_secondary': '#6c757d',
+                'success': '#28a745',
+                'danger': '#dc3545',
+                'warning': '#ffc107',
+                'chart_grid': '#e9ecef'
+            }
+        }
+
+    def get_color(self, color_name):
+        """دریافت رنگ بر اساس تم"""
+        theme = 'dark' if self.dark_mode else 'light'
+        return self.colors[theme][color_name]
+
+    def create_ui(self):
+        """ایجاد رابط کاربری حرفه‌ای"""
+        # تنظیم استایل
+        self.setup_styles()
+        
+        # نوار ابزار حرفه‌ای
+        self.create_premium_toolbar()
+        
+        # بدنه اصلی
+        self.create_main_layout()
+
+    def setup_styles(self):
+        """تنظیم استایل‌های حرفه‌ای"""
+        style = ttk.Style()
+        if self.dark_mode:
+            style.configure('Premium.TFrame', background=self.get_color('bg'))
+            style.configure('Premium.TLabel', background=self.get_color('bg'), 
+                          foreground=self.get_color('text_primary'), font=('Segoe UI', 10))
+            style.configure('Premium.TButton', background=self.get_color('accent'), 
+                          foreground='white', font=('Segoe UI', 9, 'bold'))
+            style.configure('PremiumCard.TFrame', background=self.get_color('card_bg'), 
+                          relief='raised', borderwidth=1)
+        else:
+            style.configure('Premium.TFrame', background=self.get_color('bg'))
+            style.configure('Premium.TLabel', background=self.get_color('bg'), 
+                          foreground=self.get_color('text_primary'), font=('Segoe UI', 10))
+            style.configure('Premium.TButton', background=self.get_color('accent'), 
+                          foreground='white', font=('Segoe UI', 9, 'bold'))
+            style.configure('PremiumCard.TFrame', background=self.get_color('card_bg'), 
+                          relief='raised', borderwidth=1)
+
+    def create_premium_toolbar(self):
+        """ایجاد نوار ابزار حرفه‌ای"""
+        toolbar = ttk.Frame(self.root, style='Premium.TFrame', height=80)
+        toolbar.pack(fill='x', padx=20, pady=10)
+        
+        # لوگو و عنوان
+        logo_frame = ttk.Frame(toolbar, style='Premium.TFrame')
+        logo_frame.pack(side='left', padx=20)
+        
+        title_label = tk.Label(logo_frame, text="🎯 ULTIMATE TRADER PRO", 
+                              font=('Segoe UI', 20, 'bold'), 
+                              bg=self.get_color('bg'), fg=self.get_color('accent'))
+        title_label.pack()
+        
+        subtitle_label = tk.Label(logo_frame, text="Forex • Stocks • Crypto • Indices • LIVE DATA", 
+                                 font=('Segoe UI', 11), 
+                                 bg=self.get_color('bg'), fg=self.get_color('text_secondary'))
+        subtitle_label.pack()
+        
+        # کنترل‌های سمت راست
+        controls_frame = ttk.Frame(toolbar, style='Premium.TFrame')
+        controls_frame.pack(side='right', padx=20)
+        
+        # وضعیت اتصال
+        self.connection_status = tk.Label(controls_frame, text="🔴 Offline", 
+                                         font=('Segoe UI', 9), 
+                                         bg=self.get_color('bg'), fg=self.get_color('danger'))
+        self.connection_status.pack(side='left', padx=10)
+        
+        # دکمه تغییر تم
+        self.theme_btn = tk.Button(controls_frame, text="🌙" if not self.dark_mode else "☀️", 
+                                  font=('Segoe UI', 14), 
+                                  bg=self.get_color('accent'), fg='white', 
+                                  borderwidth=0, width=3, height=1, 
+                                  command=self.toggle_theme)
+        self.theme_btn.pack(side='left', padx=5)
+        
+        # تاریخ و زمان زنده
+        self.clock_label = tk.Label(controls_frame, font=('Segoe UI', 10), 
+                                   bg=self.get_color('bg'), fg=self.get_color('text_secondary'))
+        self.clock_label.pack(side='left', padx=20)
+        self.update_clock()
+
+    def create_main_layout(self):
+        """ایجاد لایه‌بندی اصلی"""
+        main_container = ttk.Frame(self.root, style='Premium.TFrame')
+        main_container.pack(fill='both', expand=True, padx=20, pady=10)
+        
+        # ردیف اول: کنترل‌های بازار
+        self.create_market_controls(main_container)
+        
+        # ردیف دوم: کارت‌های اطلاعات
+        self.create_info_cards(main_container)
+        
+        # ردیف سوم: تب‌های اصلی
+        self.create_main_tabs(main_container)
+
+    def create_market_controls(self, parent):
+        """ایجاد کنترل‌های بازار"""
+        controls_frame = ttk.Frame(parent, style='Premium.TFrame')
+        controls_frame.pack(fill='x', pady=(0, 15))
+        
+        # انتخاب نماد
+        symbol_frame = ttk.Frame(controls_frame, style='Premium.TFrame')
+        symbol_frame.pack(side='left', padx=10)
+        
+        tk.Label(symbol_frame, text="📊 نماد معاملاتی:", font=('Segoe UI', 10), 
+                bg=self.get_color('bg'), fg=self.get_color('text_primary')).pack(side='left')
+        
+        self.symbol_var = tk.StringVar(value="EURUSD")
+        
+        # گروه‌بندی نمادها
+        symbol_groups = {
+            "فارکس اصلی": ["EURUSD", "GBPUSD", "USDJPY", "USDCHF"],
+            "کالاها": ["XAUUSD", "XAGUSD", "OIL", "GAS"],
+            "شاخص‌ها": ["SPX500", "NAS100", "DJI30", "DAX40"],
+            "ارزهای دیجیتال": ["BTCUSD", "ETHUSD", "ADAUSD", "DOTUSD"]
+        }
+        
+        symbol_combo = ttk.Combobox(symbol_frame, textvariable=self.symbol_var, width=12,
+                                   values=[sym for group in symbol_groups.values() for sym in group])
+        symbol_combo.pack(side='left', padx=5)
+        symbol_combo.bind('<<ComboboxSelected>>', self.on_symbol_change)
+        
+        # انتخاب تایم‌فریم
+        timeframe_frame = ttk.Frame(controls_frame, style='Premium.TFrame')
+        timeframe_frame.pack(side='left', padx=20)
+        
+        tk.Label(timeframe_frame, text="⏰ تایم‌فریم:", font=('Segoe UI', 10), 
+                bg=self.get_color('bg'), fg=self.get_color('text_primary')).pack(side='left')
+        
+        self.timeframe_var = tk.StringVar(value="H1")
+        timeframes = ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"]
+        timeframe_combo = ttk.Combobox(timeframe_frame, textvariable=self.timeframe_var, 
+                                      values=timeframes, width=8)
+        timeframe_combo.pack(side='left', padx=5)
+        timeframe_combo.bind('<<ComboboxSelected>>', self.on_timeframe_change)
+        
+        # کنترل‌های داده زنده
+        live_frame = ttk.Frame(controls_frame, style='Premium.TFrame')
+        live_frame.pack(side='left', padx=20)
+        
+        self.live_mode_var = tk.BooleanVar(value=True)
+        live_toggle = tk.Checkbutton(live_frame, text="📡 داده زنده", 
+                                    variable=self.live_mode_var,
+                                    font=('Segoe UI', 9),
+                                    bg=self.get_color('bg'), fg=self.get_color('text_primary'),
+                                    selectcolor=self.get_color('accent'),
+                                    command=self.toggle_live_mode)
+        live_toggle.pack(side='left')
+        
+        self.auto_refresh_var = tk.BooleanVar(value=True)
+        auto_toggle = tk.Checkbutton(live_frame, text="🔄 بروزرسانی خودکار", 
+                                    variable=self.auto_refresh_var,
+                                    font=('Segoe UI', 9),
+                                    bg=self.get_color('bg'), fg=self.get_color('text_primary'),
+                                    selectcolor=self.get_color('accent'),
+                                    command=self.toggle_auto_refresh)
+        auto_toggle.pack(side='left', padx=10)
+        
+        # دکمه‌های عمل
+        action_frame = ttk.Frame(controls_frame, style='Premium.TFrame')
+        action_frame.pack(side='right')
+        
+        actions = [
+            ("🔄 بروزرسانی", self.update_dashboard),
+            ("📈 نمودارها", self.create_all_charts),
+            ("💾 گزارش", self.save_report),
+            ("⚙️ تنظیمات", self.show_settings)
+        ]
+        
+        for text, command in actions:
+            btn = tk.Button(action_frame, text=text, font=('Segoe UI', 9), 
+                           bg=self.get_color('accent'), fg='white', 
+                           borderwidth=0, padx=15, pady=5, command=command)
+            btn.pack(side='left', padx=3)
+
+    def create_info_cards(self, parent):
+        """ایجاد کارت‌های اطلاعاتی حرفه‌ای"""
+        cards_frame = ttk.Frame(parent, style='Premium.TFrame')
+        cards_frame.pack(fill='x', pady=(0, 20))
+        
+        cards_config = [
+            {"title": "💰 قیمت فعلی", "value": "0.0000", "subtitle": "تغییرات: 0.00%", "color": "accent"},
+            {"title": "📊 حجم معاملات", "value": "0.00M", "subtitle": "میانگین: 0.00M", "color": "accent3"},
+            {"title": "🎯 سیگنال", "value": "در حال تحلیل", "subtitle": "اعتماد: 0%", "color": "accent2"},
+            {"title": "📈 RSI", "value": "50.0", "subtitle": "خنثی", "color": "accent"},
+            {"title": "🔮 MACD", "value": "0.0000", "subtitle": "Hist: 0.0000", "color": "accent3"},
+            {"title": "📊 نوسان", "value": "0.00%", "subtitle": "24 ساعت", "color": "accent2"}
+        ]
+        
+        self.cards = []
+        for i, config in enumerate(cards_config):
+            card = self.create_premium_card(cards_frame, config)
+            card.grid(row=0, column=i, padx=8, pady=5, sticky='nsew')
+            cards_frame.columnconfigure(i, weight=1)
+            self.cards.append(card)
+
+    def create_premium_card(self, parent, config):
+        """ایجاد کارت حرفه‌ای"""
+        card = tk.Frame(parent, bg=self.get_color('card_bg'), relief='ridge', 
+                       borderwidth=0, highlightthickness=1, 
+                       highlightbackground=self.get_color('chart_grid'))
+        
+        # هدر کارت
+        header_frame = tk.Frame(card, bg=self.get_color('card_bg'))
+        header_frame.pack(fill='x', padx=15, pady=(12, 5))
+        
+        title_label = tk.Label(header_frame, text=config["title"], font=('Segoe UI', 9), 
+                              bg=self.get_color('card_bg'), fg=self.get_color('text_secondary'))
+        title_label.pack(anchor='w')
+        
+        # مقدار اصلی
+        value_frame = tk.Frame(card, bg=self.get_color('card_bg'))
+        value_frame.pack(fill='x', padx=15, pady=2)
+        
+        value_label = tk.Label(value_frame, text=config["value"], font=('Segoe UI', 18, 'bold'), 
+                              bg=self.get_color('card_bg'), fg=self.get_color(config["color"]))
+        value_label.pack(anchor='w')
+        
+        # زیرنویس
+        if config["subtitle"]:
+            subtitle_frame = tk.Frame(card, bg=self.get_color('card_bg'))
+            subtitle_frame.pack(fill='x', padx=15, pady=(2, 12))
+            
+            subtitle_label = tk.Label(subtitle_frame, text=config["subtitle"], font=('Segoe UI', 8), 
+                                     bg=self.get_color('card_bg'), fg=self.get_color('text_secondary'))
+            subtitle_label.pack(anchor='w')
+            
+        return card
+
+    def create_main_tabs(self, parent):
+        """ایجاد تب‌های اصلی"""
+        # ایجاد نوت‌بوک با استایل سفارشی
+        style = ttk.Style()
+        style.configure('Premium.TNotebook', background=self.get_color('bg'))
+        style.configure('Premium.TNotebook.Tab', background=self.get_color('card_bg'), 
+                       foreground=self.get_color('text_primary'))
+        
+        self.notebook = ttk.Notebook(parent, style='Premium.TNotebook')
+        self.notebook.pack(fill='both', expand=True)
+        
+        # ایجاد تب‌ها
+        self.create_dashboard_tab()
+        self.create_advanced_charts_tab()
+        self.create_technical_tab()
+        self.create_market_overview_tab()
+        self.create_portfolio_tab()
+        self.create_news_tab()
+
+    def create_dashboard_tab(self):
+        """تب داشبورد پیشرفته"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="🏠 داشبورد اصلی")
+        
+        # تقسیم به دو ستون
+        main_panel = ttk.Frame(tab, style='Premium.TFrame')
+        main_panel.pack(fill='both', expand=True, padx=10, pady=10)
+        
+        # ستون چپ: نمودار سریع
+        left_frame = ttk.Frame(main_panel, style='Premium.TFrame')
+        left_frame.pack(side='left', fill='both', expand=True, padx=(0, 10))
+        
+        chart_label = tk.Label(left_frame, text="📊 نمودار زنده قیمت", 
+                              font=('Segoe UI', 12, 'bold'), 
+                              bg=self.get_color('bg'), fg=self.get_color('text_primary'))
+        chart_label.pack(anchor='w', pady=(0, 10))
+        
+        # ناحیه نمودار
+        self.chart_frame = ttk.Frame(left_frame, style='Premium.TFrame')
+        self.chart_frame.pack(fill='both', expand=True)
+        
+        # ستون راست: اطلاعات فنی
+        right_frame = ttk.Frame(main_panel, style='Premium.TFrame', width=400)
+        right_frame.pack(side='right', fill='y', padx=(10, 0))
+        right_frame.pack_propagate(False)
+        
+        # سیگنال‌های فنی
+        signals_label = tk.Label(right_frame, text="🎯 سیگنال‌های فنی", 
+                                font=('Segoe UI', 12, 'bold'), 
+                                bg=self.get_color('bg'), fg=self.get_color('text_primary'))
+        signals_label.pack(anchor='w', pady=(0, 10))
+        
+        self.signals_text = scrolledtext.ScrolledText(right_frame, height=15, 
+                                                     font=('Segoe UI', 9), 
+                                                     bg=self.get_color('card_bg'), 
+                                                     fg=self.get_color('text_primary'),
+                                                     insertbackground=self.get_color('text_primary'))
+        self.signals_text.pack(fill='both', expand=True)
+        
+        # اندیکاتورهای سریع
+        indicators_frame = ttk.Frame(right_frame, style='Premium.TFrame')
+        indicators_frame.pack(fill='x', pady=(10, 0))
+        
+        quick_indicators = [
+            ("RSI 14", "50.0", "neutral"),
+            ("MACD", "0.000", "positive"),
+            ("Stoch", "50.0", "neutral"),
+            ("BB Width", "2.5%", "normal")
+        ]
+        
+        for i, (name, value, status) in enumerate(quick_indicators):
+            ind_frame = tk.Frame(indicators_frame, bg=self.get_color('card_bg'))
+            ind_frame.grid(row=i//2, column=i%2, padx=5, pady=3, sticky='ew')
+            indicators_frame.columnconfigure(i%2, weight=1)
+            
+            tk.Label(ind_frame, text=name, font=('Segoe UI', 8), 
+                    bg=self.get_color('card_bg'), fg=self.get_color('text_secondary')).pack(anchor='w')
+            
+            tk.Label(ind_frame, text=value, font=('Segoe UI', 10, 'bold'), 
+                    bg=self.get_color('card_bg'), 
+                    fg=self.get_color('success' if status=='positive' else 'danger' if status=='negative' else 'text_primary')).pack(anchor='w')
+
+    def create_advanced_charts_tab(self):
+        """تب نمودارهای پیشرفته"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="📈 نمودارها")
+        
+        # کنترل‌های نمودار
+        chart_controls = ttk.Frame(tab, style='Premium.TFrame')
+        chart_controls.pack(fill='x', padx=10, pady=10)
+        
+        chart_types = ["کندل استیک", "خطی", "هیستوگرام", "ناحیه‌ای"]
+        for chart_type in chart_types:
+            btn = tk.Button(chart_controls, text=chart_type, font=('Segoe UI', 9), 
+                           bg=self.get_color('card_bg'), fg=self.get_color('text_primary'), 
+                           borderwidth=0, padx=15, command=lambda ct=chart_type: self.create_chart(ct))
+            btn.pack(side='left', padx=5)
+        
+        # ناحیه خروجی
+        self.charts_output = scrolledtext.ScrolledText(tab, height=20, 
+                                                      font=('Segoe UI', 9), 
+                                                      bg=self.get_color('card_bg'), 
+                                                      fg=self.get_color('text_primary'))
+        self.charts_output.pack(fill='both', expand=True, padx=10, pady=(0, 10))
+
+    def create_technical_tab(self):
+        """تب تحلیل تکنیکال"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="🔍 تحلیل تکنیکال")
+        
+        # ایجاد تحلیل پیشرفته
+        analysis_frame = ttk.Frame(tab, style='Premium.TFrame')
+        analysis_frame.pack(fill='both', expand=True, padx=20, pady=20)
+        
+        # تحلیل خودکار
+        auto_analysis_btn = tk.Button(analysis_frame, text="🔮 تحلیل خودکار نماد", 
+                                     font=('Segoe UI', 11, 'bold'),
+                                     bg=self.get_color('accent'), fg='white',
+                                     padx=20, pady=10,
+                                     command=self.run_auto_analysis)
+        auto_analysis_btn.pack(pady=10)
+        
+        # نتایج تحلیل
+        self.analysis_result = scrolledtext.ScrolledText(analysis_frame, height=15,
+                                                        font=('Segoe UI', 10),
+                                                        bg=self.get_color('card_bg'),
+                                                        fg=self.get_color('text_primary'))
+        self.analysis_result.pack(fill='both', expand=True, pady=10)
+
+    def create_market_overview_tab(self):
+        """تب نمای بازار"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="🌍 نمای بازار")
+        
+        # فریم برای نمایش زنده قیمت‌ها
+        self.market_overview_frame = ttk.Frame(tab, style='Premium.TFrame')
+        self.market_overview_frame.pack(fill='both', expand=True, padx=10, pady=10)
+        
+        # بروزرسانی نمای بازار
+        self.update_market_overview()
+
+    def create_portfolio_tab(self):
+        """تب پورتفولیو"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="💼 پورتفولیو")
+        
+        # ایجاد رابط مدیریت پورتفولیو
+        portfolio_controls = ttk.Frame(tab, style='Premium.TFrame')
+        portfolio_controls.pack(fill='x', padx=20, pady=10)
+        
+        tk.Label(portfolio_controls, text="مدیریت پورتفولیو پیشرفته", 
+                font=('Segoe UI', 14, 'bold'),
+                bg=self.get_color('bg'), fg=self.get_color('text_primary')).pack()
+        
+        # نمایش خلاصه پورتفولیو
+        summary_frame = tk.Frame(tab, bg=self.get_color('card_bg'))
+        summary_frame.pack(fill='x', padx=20, pady=10)
+        
+        summary_data = [
+            ("💰 ارزش کل", "$0.00", "success"),
+            ("📈 سود/زیان", "+0.00%", "success"),
+            ("🔍 بهترین نماد", "---", "text_primary"),
+            ("⚠️ ریسک", "متوسط", "warning")
+        ]
+        
+        for i, (title, value, color) in enumerate(summary_data):
+            frame = tk.Frame(summary_frame, bg=self.get_color('card_bg'))
+            frame.grid(row=0, column=i, padx=10, pady=5, sticky='nsew')
+            summary_frame.columnconfigure(i, weight=1)
+            
+            tk.Label(frame, text=title, font=('Segoe UI', 9),
+                    bg=self.get_color('card_bg'), fg=self.get_color('text_secondary')).pack()
+            tk.Label(frame, text=value, font=('Segoe UI', 12, 'bold'),
+                    bg=self.get_color('card_bg'), fg=self.get_color(color)).pack()
+
+    def create_news_tab(self):
+        """تب اخبار و تحلیل‌ها"""
+        tab = ttk.Frame(self.notebook, style='Premium.TFrame')
+        self.notebook.add(tab, text="📰 اخبار بازار")
+        
+        # نمایش اخبار
+        news_frame = ttk.Frame(tab, style='Premium.TFrame')
+        news_frame.pack(fill='both', expand=True, padx=20, pady=20)
+        
+        news_label = tk.Label(news_frame, text="📰 آخرین اخبار و تحلیل‌های بازار", 
+                             font=('Segoe UI', 14, 'bold'),
+                             bg=self.get_color('bg'), fg=self.get_color('text_primary'))
+        news_label.pack(anchor='w', pady=(0, 10))
+        
+        self.news_text = scrolledtext.ScrolledText(news_frame, height=20,
+                                                  font=('Segoe UI', 10),
+                                                  bg=self.get_color('card_bg'),
+                                                  fg=self.get_color('text_primary'))
+        self.news_text.pack(fill='both', expand=True)
+        
+        # دکمه بروزرسانی اخبار
+        news_btn = tk.Button(news_frame, text="🔄 بروزرسانی اخبار", 
+                            font=('Segoe UI', 10),
+                            bg=self.get_color('accent'), fg='white',
+                            command=self.fetch_market_news)
+        news_btn.pack(pady=10)
+
+    def update_clock(self):
+        """به روزرسانی ساعت زنده"""
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.clock_label.config(text=f"🕒 {now}")
+        self.root.after(1000, self.update_clock)
+
+    def toggle_theme(self):
+        """تغییر تم"""
+        self.dark_mode = not self.dark_mode
+        self.setup_professional_colors()
+        self.setup_styles()
+        self.refresh_ui()
+
+    def toggle_live_mode(self):
+        """تغییر حالت داده زنده"""
+        self.real_time_mode = self.live_mode_var.get()
+        status_text = "🟢 LIVE" if self.real_time_mode else "🔴 Offline"
+        self.connection_status.config(text=status_text, 
+                                     fg=self.get_color('success') if self.real_time_mode else self.get_color('danger'))
+        
+        if self.real_time_mode:
+            self.load_real_time_data()
+
+    def toggle_auto_refresh(self):
+        """تغییر حالت بروزرسانی خودکار"""
+        self.auto_refresh = self.auto_refresh_var.get()
+
+    def start_auto_refresh(self):
+        """شروع بروزرسانی خودکار"""
+        if self.auto_refresh and self.real_time_mode:
+            self.load_real_time_data()
+        self.root.after(self.refresh_interval, self.start_auto_refresh)
+
+    def refresh_ui(self):
+        """تازه‌سازی کامل رابط کاربری"""
+        # پاک کردن و重建 رابط
+        for widget in self.root.winfo_children():
+            widget.destroy()
+        self.create_ui()
+        self.update_dashboard()
+
+    def on_symbol_change(self, event):
+        """تغییر نماد"""
+        self.current_symbol = self.symbol_var.get()
+        self.load_data()
+
+    def on_timeframe_change(self, event):
+        """تغییر تایم‌فریم"""
+        self.current_timeframe = self.timeframe_var.get()
+        self.apply_timeframe()
+        self.calculate_indicators()
+        self.update_dashboard()
+
+    def load_data(self):
+        """بارگذاری داده‌ها"""
+        try:
+            if self.real_time_mode:
+                self.load_real_time_data()
+            else:
+                if self.current_symbol not in self.sample_data:
+                    self.sample_data[self.current_symbol] = self.generate_sample_data(self.current_symbol)
+                self.df = self.sample_data[self.current_symbol]
+                self.apply_timeframe()
+                self.calculate_indicators()
+                self.update_dashboard()
+        except Exception as e:
+            print(f"خطا در بارگذاری داده‌ها: {e}")
+            self.df = self.generate_sample_data(self.current_symbol)
+            self.calculate_indicators()
+            self.update_dashboard()
+
+    def load_real_time_data(self):
+        """بارگذاری داده‌های زنده"""
+        try:
+            # استفاده از Yahoo Finance برای داده‌های واقعی
+            real_data = self.data_manager.get_yahoo_data(self.current_symbol, period="3mo", interval="1d")
+            
+            if real_data is not None and not real_data.empty:
+                self.df = real_data
+                self.apply_timeframe()
+                self.calculate_indicators()
+                
+                # ذخیره قیمت زنده
+                current_price = self.df['Close'].iloc[-1]
+                prev_price = self.df['Close'].iloc[-2] if len(self.df) > 1 else current_price
+                self.live_prices[self.current_symbol] = {
+                    'price': current_price,
+                    'change': ((current_price - prev_price) / prev_price) * 100,
+                    'timestamp': datetime.now()
+                }
+                
+                self.update_dashboard()
+                self.connection_status.config(text="🟢 LIVE", fg=self.get_color('success'))
+            else:
+                # استفاده از داده‌های نمونه در صورت عدم دسترسی
+                if self.current_symbol not in self.sample_data:
+                    self.sample_data[self.current_symbol] = self.generate_sample_data(self.current_symbol)
+                self.df = self.sample_data[self.current_symbol]
+                self.connection_status.config(text="🟡 Simulation", fg=self.get_color('warning'))
+                
+        except Exception as e:
+            print(f"خطا در دریافت داده زنده: {e}")
+            self.connection_status.config(text="🔴 Error", fg=self.get_color('danger'))
+
+    def generate_sample_data(self, symbol, periods=1000):
+        """تولید داده‌های نمونه"""
+        np.random.seed(hash(symbol) % 10000)
+        dates = pd.date_range(end=datetime.now(), periods=periods, freq='D')
+        
+        base_prices = {
+            "EURUSD": 1.1000, "GBPUSD": 1.2500, "USDJPY": 150.00, "USDCHF": 0.9000,
+            "AUDUSD": 0.6500, "USDCAD": 1.3500, "XAUUSD": 1800.00, "XAGUSD": 25.00,
+            "OIL": 85.00, "GAS": 2.50, "SPX500": 5000.00, "NAS100": 17000.00,
+            "DJI30": 38000.00, "DAX40": 18000.00, "BTCUSD": 60000.00, "ETHUSD": 3500.00,
+            "ADAUSD": 0.50, "DOTUSD": 7.00
+        }
+        
+        base_price = base_prices.get(symbol, 1.0000)
+        prices = [base_price]
+        
+        for i in range(periods - 1):
+            change = np.random.normal(0, 0.002)
+            new_price = prices[-1] * (1 + change)
+            prices.append(new_price)
+            
+        df = pd.DataFrame({
+            'Date': dates,
+            'Open': prices,
+            'High': [p * (1 + abs(np.random.normal(0, 0.005))) for p in prices],
+            'Low': [p * (1 - abs(np.random.normal(0, 0.005))) for p in prices],
+            'Close': prices,
+            'Volume': np.random.randint(1000000, 5000000, periods)
+        })
+        
+        df.set_index('Date', inplace=True)
+        return df
+
+    def apply_timeframe(self):
+        """اعمال تایم‌فریم"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        # تغییر داده‌ها بر اساس تایم‌فریم
+        timeframe_map = {
+            "M1": '1min', "M5": '5min', "M15": '15min', "M30": '30min',
+            "H1": '1H', "H4": '4H', "D1": 'D', "W1": 'W', "MN1": 'M'
+        }
+        
+        if self.current_timeframe in timeframe_map:
+            freq = timeframe_map[self.current_timeframe]
+            self.df = self.df.resample(freq).last().ffill()
+
+    def calculate_indicators(self):
+        """محاسبه اندیکاتورها"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        # SMA
+        self.df['SMA_20'] = self.df['Close'].rolling(window=20, min_periods=1).mean()
+        self.df['SMA_50'] = self.df['Close'].rolling(window=50, min_periods=1).mean()
+        
+        # EMA
+        self.df['EMA_20'] = self.df['Close'].ewm(span=20, adjust=False).mean()
+        
+        # RSI
+        delta = self.df['Close'].diff()
+        gain = delta.clip(lower=0)
+        loss = -delta.clip(upper=0)
+        avg_gain = gain.rolling(window=14, min_periods=1).mean()
+        avg_loss = loss.rolling(window=14, min_periods=1).mean()
+        rs = avg_gain / avg_loss
+        self.df['RSI'] = 100 - (100 / (1 + rs))
+        
+        # MACD
+        ema_fast = self.df['Close'].ewm(span=12, adjust=False).mean()
+        ema_slow = self.df['Close'].ewm(span=26, adjust=False).mean()
+        self.df['MACD'] = ema_fast - ema_slow
+        self.df['MACD_Signal'] = self.df['MACD'].ewm(span=9, adjust=False).mean()
+        self.df['MACD_Histogram'] = self.df['MACD'] - self.df['MACD_Signal']
+        
+        # Bollinger Bands
+        self.df['BB_Middle'] = self.df['Close'].rolling(window=20).mean()
+        bb_std = self.df['Close'].rolling(window=20).std()
+        self.df['BB_Upper'] = self.df['BB_Middle'] + (bb_std * 2)
+        self.df['BB_Lower'] = self.df['BB_Middle'] - (bb_std * 2)
+
+    def update_dashboard(self):
+        """به روزرسانی داشبورد"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        current_data = self.df.iloc[-1]
+        current_price = current_data['Close']
+        prev_price = self.df.iloc[-2]['Close'] if len(self.df) > 1 else current_price
+        price_change = ((current_price - prev_price) / prev_price) * 100
+        
+        # به روزرسانی کارت‌ها
+        self.update_info_cards(current_data, price_change)
+        
+        # به روزرسانی سیگنال‌ها
+        self.update_signals_display()
+        
+        # ایجاد نمودار اولیه
+        self.create_initial_chart()
+        
+        # بروزرسانی نمای بازار
+        self.update_market_overview()
+
+    def update_info_cards(self, current_data, price_change):
+        """به روزرسانی کارت‌های اطلاعاتی"""
+        if not hasattr(self, 'cards'):
+            return
+            
+        card_data = [
+            f"{current_data['Close']:.4f}",
+            f"{(current_data.get('Volume', 0) / 1000000):.2f}M",
+            self.get_signal_text(),
+            f"{current_data['RSI']:.1f}",
+            f"{current_data['MACD']:.4f}",
+            f"{abs(price_change):.2f}%"
+        ]
+        
+        subtitles = [
+            f"تغییرات: {price_change:+.2f}%",
+            f"میانگین: {(self.df.get('Volume', pd.Series([0])).mean() / 1000000):.2f}M",
+            f"اعتماد: {self.get_confidence_level()}%",
+            self.get_rsi_status(current_data['RSI']),
+            f"Hist: {current_data['MACD_Histogram']:.4f}",
+            "24 ساعت"
+        ]
+        
+        for i, (card, value, subtitle) in enumerate(zip(self.cards, card_data, subtitles)):
+            for widget in card.winfo_children():
+                if isinstance(widget, tk.Frame):
+                    for child in widget.winfo_children():
+                        if isinstance(child, tk.Label) and '18' in str(child.cget('font')):
+                            child.config(text=value)
+                        elif isinstance(child, tk.Label) and '8' in str(child.cget('font')):
+                            child.config(text=subtitle)
+
+    def get_signal_text(self):
+        """دریافت متن سیگنال"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return "بدون داده"
+            
+        current_data = self.df.iloc[-1]
+        rsi = current_data['RSI']
+        macd = current_data['MACD']
+        macd_signal = current_data['MACD_Signal']
+        
+        if rsi < 30 and macd > macd_signal:
+            return "خرید قوی"
+        elif rsi > 70 and macd < macd_signal:
+            return "فروش قوی"
+        elif rsi < 40 and macd > macd_signal:
+            return "خرید"
+        elif rsi > 60 and macd < macd_signal:
+            return "فروش"
+        else:
+            return "خنثی"
+
+    def get_confidence_level(self):
+        """دریافت سطح اعتماد"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return 0
+            
+        current_data = self.df.iloc[-1]
+        rsi = current_data['RSI']
+        macd_hist = current_data['MACD_Histogram']
+        
+        confidence = 45
+        
+        if rsi < 25 or rsi > 75:
+            confidence += 40
+        elif rsi < 30 or rsi > 70:
+            confidence += 25
+            
+        if abs(macd_hist) > 0.001:
+            confidence += 10
+            
+        return min(confidence, 95)
+
+    def get_rsi_status(self, rsi):
+        """دریافت وضعیت RSI"""
+        if rsi < 30:
+            return "اشباع فروش"
+        elif rsi > 70:
+            return "اشباع خرید"
+        elif 30 <= rsi <= 40:
+            return "نزدیک فروش"
+        elif 60 <= rsi <= 70:
+            return "نزدیک خرید"
+        else:
+            return "خنثی"
+
+    def update_signals_display(self):
+        """به روزرسانی نمایش سیگنال‌ها"""
+        if not hasattr(self, 'signals_text') or not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        current_data = self.df.iloc[-1]
+        signals = []
+        
+        # تحلیل RSI
+        rsi = current_data['RSI']
+        if rsi < 30:
+            signals.append("🟢 سیگنال خرید قوی - RSI در ناحیه اشباع فروش")
+        elif rsi < 40:
+            signals.append("🟢 سیگنال خرید - RSI نزدیک ناحیه اشباع فروش")
+        elif rsi > 70:
+            signals.append("🔴 سیگنال فروش قوی - RSI در ناحیه اشباع خرید")
+        elif rsi > 60:
+            signals.append("🔴 سیگنال فروش - RSI نزدیک ناحیه اشباع خرید")
+        else:
+            signals.append("⚪ RSI در ناحیه خنثی")
+        
+        # تحلیل MACD
+        macd = current_data['MACD']
+        signal = current_data['MACD_Signal']
+        if macd > signal:
+            signals.append("🟢 سیگنال خرید - MACD بالای خط سیگنال")
+        else:
+            signals.append("🔴 سیگنال فروش - MACD زیر خط سیگنال")
+        
+        # تحلیل Moving Average
+        price = current_data['Close']
+        if price > current_data['SMA_20'] and price > current_data['EMA_20']:
+            signals.append("🟢 روند صعودی - قیمت بالای میانگین‌های متحرک")
+        elif price < current_data['SMA_20'] and price < current_data['EMA_20']:
+            signals.append("🔴 روند نزولی - قیمت زیر میانگین‌های متحرک")
+        else:
+            signals.append("⚪ روند خنثی - قیمت در محدوده میانگین‌ها")
+            
+        # تحلیل Bollinger Bands
+        if price > current_data['BB_Upper']:
+            signals.append("🔴 هشدار - قیمت در بالای باند بولینگر")
+        elif price < current_data['BB_Lower']:
+            signals.append("🟢 فرصت - قیمت در زیر باند بولینگر")
+        
+        self.signals_text.delete(1.0, tk.END)
+        if signals:
+            for signal in signals:
+                self.signals_text.insert(tk.END, f"• {signal}\n")
+        else:
+            self.signals_text.insert(tk.END, "📊 در حال حاضر سیگنال خاصی شناسایی نشده است")
+
+    def create_initial_chart(self):
+        """ایجاد نمودار اولیه"""
+        if not hasattr(self, 'chart_frame') or not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        # پاک کردن فریم نمودار
+        for widget in self.chart_frame.winfo_children():
+            widget.destroy()
+            
+        # ایجاد نمودار با matplotlib
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 6), gridspec_kw={'height_ratios': [3, 1]})
+        
+        # نمودار قیمت
+        ax1.plot(self.df.index, self.df['Close'], label='قیمت', color='#00d4aa', linewidth=2)
+        ax1.plot(self.df.index, self.df['SMA_20'], label='SMA 20', color='#ff6b6b', alpha=0.7)
+        ax1.plot(self.df.index, self.df['EMA_20'], label='EMA 20', color='#4ecdc4', alpha=0.7)
+        ax1.fill_between(self.df.index, self.df['BB_Upper'], self.df['BB_Lower'], alpha=0.2, label='Bollinger Bands')
+        
+        ax1.set_title(f'نمودار قیمت {self.current_symbol} - {self.current_timeframe}', fontsize=12, pad=20)
+        ax1.legend()
+        ax1.grid(True, alpha=0.3)
+        
+        # نمودار RSI
+        ax2.plot(self.df.index, self.df['RSI'], label='RSI', color='#9b59b6', linewidth=2)
+        ax2.axhline(y=70, color='r', linestyle='--', alpha=0.7)
+        ax2.axhline(y=30, color='g', linestyle='--', alpha=0.7)
+        ax2.axhline(y=50, color='gray', linestyle='--', alpha=0.5)
+        ax2.set_ylabel('RSI')
+        ax2.set_ylim(0, 100)
+        ax2.legend()
+        ax2.grid(True, alpha=0.3)
+        
+        plt.tight_layout()
+        
+        # نمایش نمودار در Tkinter
+        canvas = FigureCanvasTkAgg(fig, self.chart_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+
+    def create_chart(self, chart_type):
+        """ایجاد نمودار در تب جداگانه"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        fig = go.Figure()
+        
+        if chart_type == "کندل استیک":
+            fig.add_trace(go.Candlestick(
+                x=self.df.index,
+                open=self.df['Open'],
+                high=self.df['High'],
+                low=self.df['Low'],
+                close=self.df['Close'],
+                name='کندل'
+            ))
+        elif chart_type == "خطی":
+            fig.add_trace(go.Scatter(
+                x=self.df.index,
+                y=self.df['Close'],
+                name='قیمت',
+                line=dict(color='#00d4aa', width=2)
+            ))
+        elif chart_type == "هیستوگرام":
+            fig.add_trace(go.Bar(
+                x=self.df.index,
+                y=self.df['Volume'],
+                name='حجم',
+                marker_color='#4ecdc4'
+            ))
+        elif chart_type == "ناحیه‌ای":
+            fig.add_trace(go.Scatter(
+                x=self.df.index,
+                y=self.df['Close'],
+                fill='tozeroy',
+                name='ناحیه',
+                line=dict(color='#00d4aa', width=2)
+            ))
+        
+        fig.update_layout(
+            title=f'نمودار {chart_type} - {self.current_symbol}',
+            xaxis_title='تاریخ',
+            yaxis_title='قیمت',
+            height=600,
+            template='plotly_dark' if self.dark_mode else 'plotly_white'
+        )
+        
+        filename = f'chart_{self.current_symbol}_{chart_type}.html'
+        fig.write_html(filename)
+        webbrowser.open(filename)
+        
+        if hasattr(self, 'charts_output'):
+            self.charts_output.delete(1.0, tk.END)
+            self.charts_output.insert(tk.END, f"✅ نمودار {chart_type} برای {self.current_symbol} ایجاد شد\n")
+            self.charts_output.insert(tk.END, f"💾 فایل: {filename}\n")
+
+    def create_all_charts(self):
+        """ایجاد تمام نمودارها"""
+        self.create_chart("کندل استیک")
+
+    def update_market_overview(self):
+        """بروزرسانی نمای بازار"""
+        if not hasattr(self, 'market_overview_frame'):
+            return
+            
+        # پاک کردن فریم قبلی
+        for widget in self.market_overview_frame.winfo_children():
+            widget.destroy()
+            
+        # ایجاد نمای بازار با داده‌های زنده
+        symbols_overview = [
+            ("EURUSD", "forex"),
+            ("GBPUSD", "forex"), 
+            ("XAUUSD", "commodity"),
+            ("SPX500", "index"),
+            ("BTCUSD", "crypto"),
+            ("OIL", "commodity")
+        ]
+        
+        for i, (symbol, asset_type) in enumerate(symbols_overview):
+            row = tk.Frame(self.market_overview_frame, bg=self.get_color('card_bg'))
+            row.pack(fill='x', padx=20, pady=5)
+            
+            # دریافت قیمت زنده
+            price_info = self.live_prices.get(symbol, {})
+            price = price_info.get('price', 0)
+            change = price_info.get('change', 0)
+            
+            # آیکون بر اساس نوع دارایی
+            icons = {"forex": "💹", "commodity": "🛢️", "index": "📊", "crypto": "₿"}
+            icon = icons.get(asset_type, "📈")
+            
+            tk.Label(row, text=f"{icon} {symbol}", font=('Segoe UI', 10, 'bold'), 
+                    bg=self.get_color('card_bg'), fg=self.get_color('text_primary')).pack(side='left', padx=10)
+            
+            price_text = f"{price:.4f}" if asset_type in ["forex", "commodity"] else f"{price:.2f}"
+            tk.Label(row, text=price_text, font=('Segoe UI', 10), 
+                    bg=self.get_color('card_bg'), fg=self.get_color('text_primary')).pack(side='left', padx=20)
+            
+            change_color = self.get_color('success') if change >= 0 else self.get_color('danger')
+            change_text = f"{change:+.2f}%"
+            tk.Label(row, text=change_text, font=('Segoe UI', 10, 'bold'), 
+                    bg=self.get_color('card_bg'), fg=change_color).pack(side='right', padx=10)
+
+    def run_auto_analysis(self):
+        """اجرای تحلیل خودکار"""
+        if not hasattr(self, 'df') or self.df.empty:
+            return
+            
+        self.analysis_result.delete(1.0, tk.END)
+        self.analysis_result.insert(tk.END, "🔮 در حال تحلیل خودکار...\n\n")
+        
+        current_data = self.df.iloc[-1]
+        
+        # تحلیل فنی پیشرفته
+        analysis_text = f"""
+📊 تحلیل فنی پیشرفته برای {self.current_symbol}
+
+💰 اطلاعات قیمت:
+• قیمت فعلی: {current_data['Close']:.4f}
+• بیشترین قیمت اخیر: {self.df['High'].tail(10).max():.4f}
+• کمترین قیمت اخیر: {self.df['Low'].tail(10).min():.4f}
+• تغییرات 7 روزه: {((current_data['Close'] - self.df['Close'].iloc[-7]) / self.df['Close'].iloc[-7] * 100):+.2f}%
+
+📈 اندیکاتورهای فنی:
+• RSI: {current_data['RSI']:.1f} - {self.get_rsi_status(current_data['RSI'])}
+• MACD: {current_data['MACD']:.4f}
+• سیگنال MACD: {current_data['MACD_Signal']:.4f}
+• موقعیت قیمت نسبت به SMA 20: {'بالا' if current_data['Close'] > current_data['SMA_20'] else 'پایین'}
+
+🎯 سیگنال‌های شناسایی شده:
+• سیگنال کلی: {self.get_signal_text()}
+• سطح اعتماد: {self.get_confidence_level()}%
+• روند کلی: {'صعودی' if current_data['Close'] > current_data['SMA_50'] else 'نزولی'}
+
+💡 توصیه‌ها:
+"""
+        
+        # توصیه‌های معاملاتی
+        if current_data['RSI'] < 30 and current_data['MACD'] > current_data['MACD_Signal']:
+            analysis_text += "• موقعیت خرید بسیار قوی - RSI در اشباع فروش و MACD مثبت\n"
+            analysis_text += "• حد ضرر: 2% زیر کمترین قیمت اخیر\n"
+            analysis_text += "• هدف اول: مقاومت بعدی در نمودار\n"
+        elif current_data['RSI'] > 70 and current_data['MACD'] < current_data['MACD_Signal']:
+            analysis_text += "• موقعیت فروش قوی - RSI در اشباع خرید و MACD منفی\n"
+            analysis_text += "• حد ضرر: 2% بالای بیشترین قیمت اخیر\n"
+            analysis_text += "• هدف اول: حمایت بعدی در نمودار\n"
+        else:
+            analysis_text += "• بازار در حالت خنثی - منتظر سیگنال واضح‌تر بمانید\n"
+            analysis_text += "• معاملات در محدوده‌ای انجام شود\n"
+            analysis_text += "• مدیریت ریسک دقیق ضروری است\n"
+        
+        analysis_text += f"\n⏰ تاریخ تحلیل: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        
+        self.analysis_result.insert(tk.END, analysis_text)
+
+    def fetch_market_news(self):
+        """دریافت اخبار بازار"""
+        self.news_text.delete(1.0, tk.END)
+        self.news_text.insert(tk.END, "📡 در حال دریافت اخبار...\n\n")
+        
+        # اخبار نمونه (در نسخه واقعی می‌توان از APIهای خبری استفاده کرد)
+        sample_news = [
+            ("📰 بانک مرکزی اروپا نرخ بهره را بدون تغییر نگه داشت", "امروز - تحلیلگران انتظار تغییر در سیاست پولی را ندارند."),
+            ("💹 شاخص دلار آمریکا به بالاترین سطح 3 ماهه رسید", "دقایقی پیش - تقویت دلار بر بازار فارکس تاثیر گذاشت."),
+            ("🛢️ قیمت نفت با افزایش عرضه کاهش یافت", "2 ساعت پیش - گزارش ذخایر نفتی تاثیرگذار بود."),
+            ("₿ بیت‌کوین مقاومت 60,000 دلاری را تست کرد", "امروز - بازار ارزهای دیجیتال نوسانات زیادی دارد."),
+            ("📊 گزارش اشتغال آمریکا بهتر از预期 منتشر شد", "دیروز - این گزارش بر انتظارات تورمی تاثیر گذاشت.")
+        ]
+        
+        for title, summary in sample_news:
+            self.news_text.insert(tk.END, f"• {title}\n")
+            self.news_text.insert(tk.END, f"  {summary}\n\n")
+            
+        self.news_text.insert(tk.END, "✅ آخرین اخبار بروزرسانی شد")
+
+    def save_report(self):
+        """ذخیره گزارش"""
+        try:
+            if not hasattr(self, 'df') or self.df.empty:
+                messagebox.showerror("خطا", "داده‌ای برای ذخیره وجود ندارد")
+                return
+                
+            current_data = self.df.iloc[-1]
+            
+            report = f"""
+گزارش تحلیل تکنیکال - Ultimate Trader Pro
+نماد: {self.current_symbol}
+تایم‌فریم: {self.current_timeframe}
+تاریخ تولید: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+{'='*60}
+
+💰 اطلاعات قیمت:
+• قیمت فعلی: {current_data['Close']:.4f}
+• بیشترین قیمت: {self.df['High'].max():.4f}
+• کمترین قیمت: {self.df['Low'].min():.4f}
+• تغییرات 7 روزه: {((current_data['Close'] - self.df['Close'].iloc[-7]) / self.df['Close'].iloc[-7] * 100):+.2f}%
+
+📊 اندیکاتورهای فنی:
+• RSI: {current_data['RSI']:.1f}
+• MACD: {current_data['MACD']:.4f}
+• سیگنال MACD: {current_data['MACD_Signal']:.4f}
+• موقعیت قیمت نسبت به SMA 20: {'بالا' if current_data['Close'] > current_data['SMA_20'] else 'پایین'}
+
+📈 تحلیل کلی:
+{self.get_signal_text()} - سطح اعتماد: {self.get_confidence_level()}%
+
+💡 وضعیت داده: {'LIVE REAL-TIME' if self.real_time_mode else 'SIMULATION DATA'}
+"""
+            
+            with open(f'ultimate_report_{self.current_symbol}.txt', 'w', encoding='utf-8') as f:
+                f.write(report)
+                
+            messagebox.showinfo("موفق", f"✅ گزارش حرفه‌ای ذخیره شد")
+            
+        except Exception as e:
+            messagebox.showerror("خطا", f"❌ خطا در ذخیره گزارش: {e}")
+
+    def show_settings(self):
+        """نمایش تنظیمات"""
+        settings_window = tk.Toplevel(self.root)
+        settings_window.title("⚙️ تنظیمات پیشرفته")
+        settings_window.geometry("400x300")
+        settings_window.configure(bg=self.get_color('bg'))
+        
+        tk.Label(settings_window, text="تنظیمات پیشرفته", font=('Segoe UI', 16, 'bold'),
+                bg=self.get_color('bg'), fg=self.get_color('text_primary')).pack(pady=20)
+        
+        # تنظیمات API
+        api_frame = tk.Frame(settings_window, bg=self.get_color('card_bg'))
+        api_frame.pack(fill='x', padx=20, pady=10)
+        
+        tk.Label(api_frame, text="تنظیمات API:", font=('Segoe UI', 12, 'bold'),
+                bg=self.get_color('card_bg'), fg=self.get_color('text_primary')).pack(anchor='w')
+        
+        tk.Label(api_frame, text="Yahoo Finance: " + ("✅ فعال" if YFINANCE_AVAILABLE else "❌ غیرفعال"),
+                bg=self.get_color('card_bg'), fg=self.get_color('text_secondary')).pack(anchor='w')
+        
+        tk.Label(api_frame, text="Forex Python: " + ("✅ فعال" if FOREX_PYTHON_AVAILABLE else "❌ غیرفعال"),
+                bg=self.get_color('card_bg'), fg=self.get_color('text_secondary')).pack(anchor='w')
+        
+        # تنظیمات نمایش
+        display_frame = tk.Frame(settings_window, bg=self.get_color('card_bg'))
+        display_frame.pack(fill='x', padx=20, pady=10)
+        
+        tk.Label(display_frame, text="فاصله بروزرسانی خودکار (میلی‌ثانیه):",
+                bg=self.get_color('card_bg'), fg=self.get_color('text_primary')).pack(anchor='w')
+        
+        interval_var = tk.StringVar(value=str(self.refresh_interval))
+        interval_entry = tk.Entry(display_frame, textvariable=interval_var, 
+                                 bg=self.get_color('card_bg'), fg=self.get_color('text_primary'))
+        interval_entry.pack(fill='x', pady=5)
+        
+        def save_settings():
+            try:
+                self.refresh_interval = int(interval_var.get())
+                messagebox.showinfo("موفق", "✅ تنظیمات ذخیره شد")
+                settings_window.destroy()
+            except ValueError:
+                messagebox.showerror("خطا", "❌ مقدار interval باید عددی باشد")
+        
+        save_btn = tk.Button(settings_window, text="💾 ذخیره تنظیمات", 
+                            font=('Segoe UI', 10), bg=self.get_color('accent'), fg='white',
+                            command=save_settings)
+        save_btn.pack(pady=20)
+
+def main():
+    root = tk.Tk()
+    app = UltimateForexDashboardPro(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()
